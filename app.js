@@ -243,7 +243,7 @@
   // 1ページ（p=chores）：リスト、終わった家事、追加、その下に「決まった家事」（ルーティン）。集計は p=chores-stats
   // 画面からは誰が開いているか分からないので、最初に「自分」を選んでもらい、この端末に覚えておく
   let chores = cached('chores');
-  let cseq = 0, picking = null, editing2 = null, showRoutines = false;
+  let cseq = 0, picking = null, editing2 = null, showRoutines = false, cEditing = false, presetEdit = null;
   const COLORS = ['#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899'];
   const WDS = '日月火水木金土';
   const me = () => { const v = store.get('fb_me'); return chores && chores.members.some(m => m.id === v) ? v : null; };
@@ -303,7 +303,12 @@
 
   function renderChores() {
     const body = $('cbody'); if (!body || !chores) return;
+    // 入力中の文字が消えないように、書き換えの前後で引き継ぐ
+    const keep = ['cname', 'cpts', 'ccat'].map(id => [id, $(id) && $(id).value]);
+    const focused = document.activeElement && document.activeElement.id;
     body.innerHTML = choreListHtml() + (me() ? routinesHtml() : '');
+    keep.forEach(([id, v]) => { if (v != null && $(id)) $(id).value = v; });
+    if (focused === 'cname' && $('cname')) $('cname').focus();
   }
 
   function whoAmIHtml() {
@@ -328,14 +333,23 @@
     };
     const cats = chores.categories;
     const todo = chores.items;
+    const onList = new Set(todo.filter(x => !x.routine).map(x => norm(x.name)));
     return '<div class="me">👤 ' + esc(nameOf(mine)) + 'として記録します <button class="link" data-reme="1">変える</button></div>' +
       (todo.length ? todo.map(row).join('') : '<p class="empty">残っている家事はありません 🎉</p>') +
       (chores.done.length ? '<h2>✓ 終わった家事（' + 12 + '時間以内）</h2>' + chores.done.map(x =>
         '<div class="citem done"><div class="box">✓</div><div class="name">' + esc(x.name) + ' <span class="by">' + esc(nameOf(x.by)) + '</span></div>' +
         '<span class="pt">' + x.points + '点</span><button class="undo" data-undo="' + esc(x.id) + '">取り消す</button></div>').join('') : '') +
-      '<h2>＋ 家事を追加する</h2><div class="add chadd"><input id="cname" placeholder="例：網戸を洗う" enterkeyhint="done">' +
-      '<select id="cpts">' + ptsOpts(2) + '</select></div><div class="add"><select id="ccat">' + catOpts(cats[cats.length - 1]) + '</select>' +
-      '<button id="caddBtn">追加</button></div>' +
+      '<div class="' + (cEditing ? 'editing' : '') + '"><div class="addhead"><h2>＋ 追加する</h2><button class="editbtn" data-cedit="1">' + (cEditing ? '完了' : '✏️ 編集') + '</button></div>' +
+      '<div class="editnote">直したいボタンをタップしてください（名前・点数・種類を変えたり、ボタンを消したりできます）。終わったら「完了」を押します。</div>' +
+      (presetEdit ? '<div class="panel show"><b>「' + esc(presetEdit.name) + '」を編集</b>' +
+        '<div class="row"><input id="pname" value="' + esc(presetEdit.name) + '"><select id="ppts">' + ptsOpts(presetEdit.points) + '</select></div>' +
+        '<div class="row"><select id="pcat">' + catOpts(presetEdit.cat) + '</select></div>' +
+        '<div class="row"><button class="save" data-psave="1">保存</button><button class="hide" data-phide="1">このボタンを消す</button><button class="cancel" data-pcancel="1">やめる</button></div></div>' : '') +
+      '<div class="add"><input id="cname" placeholder="ほかの家事を入力" enterkeyhint="done"><select id="cpts">' + ptsOpts(2) + '</select></div>' +
+      '<div class="add"><select id="ccat">' + catOpts(cats[cats.length - 1]) + '</select><button id="caddBtn">追加</button></div>' +
+      (chores.presets || []).filter(g => g.items.length).map(g => '<h3>' + g.icon + ' ' + esc(g.name) + '</h3><div class="grid">' + g.items.map(f =>
+        '<button class="fav' + (onList.has(norm(f.name)) ? ' on' : '') + '" data-cfav="' + esc(f.name) + '" data-pts="' + f.points + '" data-cat="' + esc(g.name) + '">' +
+        '<span class="t">' + esc(f.name) + '</span><span class="cp">' + f.points + '点</span></button>').join('') + '</div>').join('') + '</div>' +
       '<a class="navlink" href="' + link('chores-stats') + '">📊 だれがどれだけやったか（集計）<span>›</span></a>';
   }
 
@@ -402,6 +416,26 @@
       }
       if ((b = t('.citem:not(.done)'))) { picking = picking === b.dataset.cid ? null : b.dataset.cid; return renderChores(); }
       if (t('#caddBtn')) return addChore();
+      if (t('[data-cedit]')) { cEditing = !cEditing; presetEdit = null; return renderChores(); }
+      if ((b = t('[data-cfav]'))) {
+        const f = { name: b.dataset.cfav, points: +b.dataset.pts, cat: b.dataset.cat };
+        if (cEditing) { presetEdit = f; renderChores(); const pn = app.querySelector('.panel.show'); if (pn) pn.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+        if (b.classList.contains('on')) return;
+        chores.items.push({ id: 'tmp' + Date.now(), name: f.name, routine: false, points: f.points, cat: f.cat, since: 0 });
+        renderChores();
+        return csend('choreAdd', { name: f.name, points: f.points, cat: f.cat, by: me() });
+      }
+      if (t('[data-pcancel]')) { presetEdit = null; return renderChores(); }
+      if (t('[data-psave]')) {
+        const params = { old: presetEdit.name, name: $('pname').value.trim() || presetEdit.name, points: $('ppts').value, cat: $('pcat').value };
+        presetEdit = null; renderChores();
+        return csend('choreEditPreset', params);
+      }
+      if (t('[data-phide]')) {
+        const n = presetEdit.name; presetEdit = null;
+        chores.presets.forEach(g => { g.items = g.items.filter(x => x.name !== n); }); renderChores();
+        return csend('choreHidePreset', { name: n });
+      }
       // ルーティン
       if (t('[data-rtoggle]')) { showRoutines = !showRoutines; editing2 = null; return renderChores(); }
       if (t('[data-rnew]')) { editing2 = { name: '', period: '毎日', count: 1, points: 2, cat: chores.categories[0] }; renderChores(); return scrollToForm(); }
@@ -517,15 +551,19 @@
   ];
   const BF_NOTES = ['手づかみできる物', '冷凍しておける物', '10分以内', '取り分けできる物'];
   const bfJson = (k, d) => { try { const v = store.get(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
-  let bfItems = bfJson('fb_bf_items', []), bfBusy = false, bfHist = null, bfShowHist = false;
+  let bfItems = bfJson('fb_bf_items', []), bfBusy = false, bfHist = null, bfShowHist = false, bfStage = null, bfInfo = cached('bfinfo');
+  // 時期は誕生日からの月齢で自動で選ぶ（タップで変えると、そのページを開いている間だけ変わる）
+  const bfStageNow = () => bfStage || (bfInfo && bfInfo.stage) || null;
 
   function babyfoodPage() {
     app.innerHTML = '<h1>🍚 離乳食</h1><div id="bfbody"></div>';
+    bfStage = null;
     renderBabyfood();
+    api('babyfoodInfo').then(d => { bfInfo = d; remember('bfinfo', d); if (pageName() === 'babyfood' && !bfStage) renderBabyfood(); }).catch(() => {});
     app.onclick = e => {
       const t = sel => e.target.closest(sel);
       let b;
-      if ((b = t('[data-stage]'))) { store.set('fb_bf_stage', b.dataset.stage); return renderBabyfood(); }
+      if ((b = t('[data-stage]'))) { bfStage = b.dataset.stage; return renderBabyfood(); }
       if ((b = t('[data-food]'))) {
         const f = b.dataset.food;
         bfItems = bfItems.includes(f) ? bfItems.filter(x => x !== f) : bfItems.concat(f);
@@ -558,13 +596,13 @@
 
   function renderBabyfood() {
     const body = $('bfbody'); if (!body) return;
-    const stage = store.get('fb_bf_stage');
+    const stage = bfStageNow();
     const note = $('bfnote') ? $('bfnote').value : '';
     const known = [].concat(...BF_FOODS.map(g => g[1]));
     const chip = f => '<button class="chip' + (bfItems.includes(f) ? ' on' : '') + '" data-food="' + esc(f) + '">' + esc(f) + '</button>';
     const last = bfJson('fb_bf_last', null);
     body.innerHTML =
-      '<h2>子どもの時期</h2><div class="stages">' + BF_STAGES.map(([k, l, a]) =>
+      '<h2>子どもの時期' + (bfInfo ? '<small class="months">今 ' + bfInfo.months + 'か月' + (stage === bfInfo.stage ? '（自動で選択）' : '') + '</small>' : '') + '</h2><div class="stages">' + BF_STAGES.map(([k, l, a]) =>
         '<button class="stage' + (stage === k ? ' on' : '') + '" data-stage="' + k + '"><b>' + l + '</b><small>' + a + '</small></button>').join('') + '</div>' +
       '<h2>家にある食材' + (bfItems.length ? '（' + bfItems.length + '）<button class="link" id="bfclear">全部はずす</button>' : '') + '</h2>' +
       BF_FOODS.map(([g, fs]) => '<h3>' + g + '</h3><div class="chips">' + fs.map(chip).join('') + '</div>').join('') +
@@ -591,7 +629,7 @@
   }
 
   function askBabyfood() {
-    const stage = store.get('fb_bf_stage');
+    const stage = bfStageNow();
     if (!stage) return status('子どもの時期を選んでください');
     if (!bfItems.length) return status('食材を1つ以上選んでください');
     const note = $('bfnote').value.trim();
@@ -634,7 +672,7 @@
         '<li>プリントに買う必要がありそうな物があると、結果の下に「🛒」のボタンが出ます。タップするだけでリストに入ります。</li></ul>') +
       sec('🧹', '家事リスト',
         '<ul><li>メニューの「家事」ボタンで開きます（LINEで ' + ex('家事') + ' と送っても、今のリストとページのリンクが届きます）。</li>' +
-        '<li>終わった家事をタップして、<b>だれがやったか</b>（自分・相手・2人で）を選ぶとリストから消え、記録されます。間違えたら「終わった家事」の「取り消す」で戻せます。</li>' +
+        '<li>下の「＋ 追加する」に家事のボタンが種類ごとに並んでいて、タップするとリストに入ります（買い物リストと同じ。ボタンにない家事は入力でき、次からボタンになります。「✏️ 編集」でボタンの名前・点数・種類を直したり消したりできます）。</li><li>終わった家事をタップして、<b>だれがやったか</b>（自分・相手・2人で）を選ぶとリストから消え、記録されます。間違えたら「終わった家事」の「取り消す」で戻せます。</li>' +
         '<li>やらずに消したいときは「×」（記録には残りません）。</li>' +
         '<li>毎日・毎週・毎月・〇日ごとの家事は、ページの下の <b>🔁 決まった家事</b> に登録すると、朝4時の区切りで自動でリストに入ります。前の分がまだ残っているときは追加しません（いつも1つだけ）。</li>' +
         '<li>1日に何回もする家事は回数を2以上にすると「（1回目）」「（2回目）」に分かれます。</li>' +
@@ -643,7 +681,7 @@
         '<li>初めて開いたときに「あなたはどちらですか？」と聞かれます。その端末で使う人を選んでください。</li></ul>') +
       sec('🍚', '離乳食',
         '<ul><li>メニューの「離乳食」ボタンで開きます。</li>' +
-        '<li>子どもの時期と、家にある食材をタップして選び、「🍳 作れる物を考えてもらう」を押すと、AIが作れる物を3つ、作り方・固さの目安つきで提案します（10〜30秒）。</li>' +
+        '<li>子どもの時期は誕生日からの月齢で自動で選ばれます（タップで変えることもできます）。家にある食材をタップして選び、「🍳 作れる物を考えてもらう」を押すと、AIが作れる物を3つ、作り方・固さの目安つきで提案します（10〜30秒）。</li>' +
         '<li>「手づかみできる物」「冷凍しておける物」などの希望も書けます。選んだ食材と最後の提案は、次に開いたときも残っています。</li>' +
         '<li>「🕘 前の相談」で、これまでの提案を見返せます。</li></ul>') +
       sec('🎹', 'ピアノの宿題',
