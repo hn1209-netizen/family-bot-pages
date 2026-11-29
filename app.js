@@ -1,4 +1,4 @@
-// 家族Bot のメニューから開くページ（プリント・ピアノ・買い物リスト・家事リスト・使い方）
+// 家族Bot のメニューから開くページ（プリント・ピアノ・買い物リスト・家事リスト・離乳食・使い方）
 // データは Google Apps Script（family-bot）のAPIから読み書きする。
 // URLの「#」以降に s（Apps ScriptのデプロイID）と k（鍵）を持たせる。「#」以降はサーバーに送られない。
 // このファイルには秘密の情報を含めない。
@@ -67,6 +67,7 @@
     if (p === 'help') return helpPage();
     if (p === 'chores' || p === 'chores-routines') return choresPage(p);
     if (p === 'chores-stats') return choreStatsPage();
+    if (p === 'babyfood') return babyfoodPage();
     return homePages(p);
   }
   window.addEventListener('hashchange', route);
@@ -107,6 +108,7 @@
       (latestPiano.length ? latestPiano.map((x, i) => pianoCard(x, i === 0)).join('') : '<p class="empty">まだありません。メニューの「ピアノ」を押してから写真を送ると保存されます。</p>') +
       (piano.length > latestPiano.length ? '<a class="more" href="' + link('past-piano') + '">過去の一覧（' + (piano.length - latestPiano.length) + '枚）›</a>' : '') +
       '<a class="navlink" href="' + link('chores') + '">🧹 家事リスト<span>›</span></a>' +
+      '<a class="navlink" href="' + link('babyfood') + '">🍚 離乳食<span>›</span></a>' +
       '<a class="helplink" href="' + link('help') + '">❓ 使い方</a>';
   }
 
@@ -238,10 +240,10 @@
   function closePanel() { target = null; const p = $('panel'); if (p) p.classList.remove('show'); }
 
   // ===== 家事リスト =====
-  // リスト（p=chores）・ルーティン（p=chores-routines）・集計（p=chores-stats）
+  // 1ページ（p=chores）：リスト、終わった家事、追加、その下に「決まった家事」（ルーティン）。集計は p=chores-stats
   // 画面からは誰が開いているか分からないので、最初に「自分」を選んでもらい、この端末に覚えておく
   let chores = cached('chores');
-  let cseq = 0, picking = null, editing2 = null;
+  let cseq = 0, picking = null, editing2 = null, showRoutines = false;
   const COLORS = ['#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899'];
   const WDS = '日月火水木金土';
   const me = () => { const v = store.get('fb_me'); return chores && chores.members.some(m => m.id === v) ? v : null; };
@@ -273,13 +275,13 @@
   }
 
   function choreHead(p) {
-    const t = (q, label) => '<a class="tab' + (p === q ? ' on' : '') + '" href="' + link(q) + '">' + label + '</a>';
-    return '<a class="back" href="' + link('home') + '">‹ プリント・ピアノ</a><h1>🧹 家事リスト</h1>' +
-      '<div class="tabs">' + t('chores', '📋 リスト') + t('chores-routines', '🔁 ルーティン') + t('chores-stats', '📊 集計') + '</div>';
+    return p === 'chores-stats'
+      ? '<a class="back" href="' + link('chores') + '">‹ 家事リスト</a><h1>📊 家事の集計</h1>'
+      : '<h1>🧹 家事リスト</h1>';
   }
 
   function choresPage(p) {
-    picking = null; editing2 = null;
+    picking = null; editing2 = null; showRoutines = p === 'chores-routines';
     app.innerHTML = choreHead(p) + '<div id="cbody"><p class="empty">読み込み中…</p></div>';
     bindChores();
     if (chores) renderChores();
@@ -301,7 +303,7 @@
 
   function renderChores() {
     const body = $('cbody'); if (!body || !chores) return;
-    body.innerHTML = pageName() === 'chores-routines' ? routinesHtml() : choreListHtml();
+    body.innerHTML = choreListHtml() + (me() ? routinesHtml() : '');
   }
 
   function whoAmIHtml() {
@@ -334,14 +336,17 @@
       '<h2>＋ 家事を追加する</h2><div class="add chadd"><input id="cname" placeholder="例：網戸を洗う" enterkeyhint="done">' +
       '<select id="cpts">' + ptsOpts(2) + '</select></div><div class="add"><select id="ccat">' + catOpts(cats[cats.length - 1]) + '</select>' +
       '<button id="caddBtn">追加</button></div>' +
-      '<p class="note">毎日・毎週などの決まった家事は「🔁 ルーティン」に登録すると、自動でリストに入ります。</p>';
+      '<a class="navlink" href="' + link('chores-stats') + '">📊 だれがどれだけやったか（集計）<span>›</span></a>';
   }
 
   function routinesHtml() {
     const rs = chores.routines;
+    const head = '<button class="rhead" data-rtoggle="1">🔁 決まった家事（自動で入る）<span>' + rs.filter(r => !r.stopped).length + '件 ' +
+      (showRoutines ? '▴' : '▾') + '</span></button>';
+    if (!showRoutines) return head;
     const card = r => '<div class="rcard' + (r.stopped ? ' stopped' : '') + '" data-rid="' + esc(r.id) + '"><div class="name">' + esc(r.name) +
       (r.stopped ? ' <span class="since">停止中</span>' : '') + '</div><div class="meta">' + esc(periodLabel(r)) + '・' + r.points + '点・' + esc(r.cat) + '</div></div>';
-    return (editing2 ? routineForm(editing2) : '') +
+    return head + (editing2 ? routineForm(editing2) : '') +
       (rs.length ? rs.map(r => editing2 && editing2.id === r.id ? '' : card(r)).join('') : '<p class="empty">まだルーティンがありません。</p>') +
       (editing2 && !editing2.id ? '' : '<button class="newbtn" data-rnew="1">＋ ルーティンを追加</button>' +
         '<h3>よくある家事から追加</h3><div class="chips">' +
@@ -398,9 +403,10 @@
       if ((b = t('.citem:not(.done)'))) { picking = picking === b.dataset.cid ? null : b.dataset.cid; return renderChores(); }
       if (t('#caddBtn')) return addChore();
       // ルーティン
-      if (t('[data-rnew]')) { editing2 = { name: '', period: '毎日', count: 1, points: 2, cat: chores.categories[0] }; renderChores(); return window.scrollTo(0, 0); }
-      if ((b = t('[data-tpl]'))) { editing2 = Object.assign({}, TEMPLATES[+b.dataset.tpl]); renderChores(); return window.scrollTo(0, 0); }
-      if ((b = t('.rcard'))) { editing2 = Object.assign({}, chores.routines.find(r => r.id === b.dataset.rid)); renderChores(); return window.scrollTo(0, 0); }
+      if (t('[data-rtoggle]')) { showRoutines = !showRoutines; editing2 = null; return renderChores(); }
+      if (t('[data-rnew]')) { editing2 = { name: '', period: '毎日', count: 1, points: 2, cat: chores.categories[0] }; renderChores(); return scrollToForm(); }
+      if ((b = t('[data-tpl]'))) { editing2 = Object.assign({}, TEMPLATES[+b.dataset.tpl]); renderChores(); return scrollToForm(); }
+      if ((b = t('.rcard'))) { editing2 = Object.assign({}, chores.routines.find(r => r.id === b.dataset.rid)); renderChores(); return scrollToForm(); }
       if ((b = t('[data-wd]'))) { b.classList.toggle('on'); return; }
       if (t('[data-rcancel]')) { editing2 = null; return renderChores(); }
       if (t('[data-rsave]')) return saveRoutine();
@@ -417,6 +423,8 @@
     };
     app.onkeydown = e => { if (e.target.id === 'cname' && e.key === 'Enter') addChore(); };
   }
+
+  function scrollToForm() { const f = app.querySelector('.rform'); if (f) f.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
   function addChore() {
     const v = $('cname').value.trim(); if (!v) return;
@@ -494,7 +502,108 @@
         '<div class="track">' + bar(c.pts, maxCat) + '</div><span class="tot">' + Math.round(sum(c.pts)) + '</span></div>').join('') + '</div>' : '') +
       (s.chores.length ? '<h2>家事ごと（直近30日）</h2><div class="scard">' + s.chores.map(c => '<div class="srow"><span class="lab">' + esc(c.name) + '</span>' +
         '<div class="track">' + bar(c.pts, maxCh) + '</div><span class="tot">' + Math.round(sum(c.pts)) + '</span></div>').join('') + '</div>' : '') +
-      '<p class="note">棒の中の数字は点数です。点数は家事の重さの目安なので、合わないと思ったら「🔁 ルーティン」で直してください。</p>';
+      '<p class="note">棒の中の数字は点数です。点数は家事の重さの目安なので、合わないと思ったら家事リストの「🔁 決まった家事」で直してください。</p>';
+  }
+
+  // ===== 離乳食 =====
+  // 家にある食材と子どもの時期を選ぶと、AI（Claude）が作れる物を3つ提案する。
+  // 選んだ食材・時期・最後の提案はこの端末に覚えておく
+  const BF_STAGES = [['early', '初期', '5〜6か月'], ['middle', '中期', '7〜8か月'], ['late', '後期', '9〜11か月'], ['complete', '完了期', '1歳〜1歳半'], ['toddler', '幼児食', '1歳半〜']];
+  const BF_FOODS = [
+    ['主食・いも', ['ごはん', 'うどん', '食パン', 'そうめん', 'オートミール', 'じゃがいも', 'さつまいも']],
+    ['野菜', ['にんじん', 'かぼちゃ', '大根', '玉ねぎ', 'キャベツ', '白菜', 'ほうれん草', '小松菜', 'ブロッコリー', 'トマト', 'なす', 'きゅうり']],
+    ['たんぱく質', ['豆腐', '納豆', 'しらす', '鶏ささみ', '鶏ひき肉', '豚ひき肉', '白身魚', '鮭', '卵', 'ツナ（水煮）', 'ヨーグルト', 'チーズ']],
+    ['果物', ['バナナ', 'りんご', 'いちご', 'みかん']],
+  ];
+  const BF_NOTES = ['手づかみできる物', '冷凍しておける物', '10分以内', '取り分けできる物'];
+  const bfJson = (k, d) => { try { const v = store.get(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+  let bfItems = bfJson('fb_bf_items', []), bfBusy = false, bfHist = null, bfShowHist = false;
+
+  function babyfoodPage() {
+    app.innerHTML = '<h1>🍚 離乳食</h1><div id="bfbody"></div>';
+    renderBabyfood();
+    app.onclick = e => {
+      const t = sel => e.target.closest(sel);
+      let b;
+      if ((b = t('[data-stage]'))) { store.set('fb_bf_stage', b.dataset.stage); return renderBabyfood(); }
+      if ((b = t('[data-food]'))) {
+        const f = b.dataset.food;
+        bfItems = bfItems.includes(f) ? bfItems.filter(x => x !== f) : bfItems.concat(f);
+        store.set('fb_bf_items', JSON.stringify(bfItems));
+        return renderBabyfood();
+      }
+      if ((b = t('[data-bfnote]'))) {
+        const n = $('bfnote'), v = b.dataset.bfnote;
+        n.value = n.value.includes(v) ? n.value.replace(v, '').replace(/^[、\s]+|[、\s]+$/g, '') : (n.value ? n.value + '、' : '') + v;
+        return;
+      }
+      if (t('#bfaddBtn')) return addBfFood();
+      if (t('#bfclear')) { bfItems = []; store.set('fb_bf_items', '[]'); return renderBabyfood(); }
+      if (t('#bfask')) return askBabyfood();
+      if (t('#bfhist')) {
+        bfShowHist = !bfShowHist; renderBabyfood();
+        if (bfShowHist && !bfHist) api('babyfoodHistory').then(d => { bfHist = d; renderBabyfood(); }).catch(err => status('読み込めませんでした：' + err.message));
+      }
+    };
+    app.onchange = null;
+    app.onkeydown = e => { if (e.target.id === 'bfnew' && e.key === 'Enter') addBfFood(); };
+  }
+
+  function addBfFood() {
+    const v = $('bfnew').value.trim(); if (!v) return;
+    v.split(/[、,，\s]+/).filter(Boolean).forEach(f => { if (!bfItems.includes(f)) bfItems.push(f); });
+    store.set('fb_bf_items', JSON.stringify(bfItems));
+    renderBabyfood();
+  }
+
+  function renderBabyfood() {
+    const body = $('bfbody'); if (!body) return;
+    const stage = store.get('fb_bf_stage');
+    const note = $('bfnote') ? $('bfnote').value : '';
+    const known = [].concat(...BF_FOODS.map(g => g[1]));
+    const chip = f => '<button class="chip' + (bfItems.includes(f) ? ' on' : '') + '" data-food="' + esc(f) + '">' + esc(f) + '</button>';
+    const last = bfJson('fb_bf_last', null);
+    body.innerHTML =
+      '<h2>子どもの時期</h2><div class="stages">' + BF_STAGES.map(([k, l, a]) =>
+        '<button class="stage' + (stage === k ? ' on' : '') + '" data-stage="' + k + '"><b>' + l + '</b><small>' + a + '</small></button>').join('') + '</div>' +
+      '<h2>家にある食材' + (bfItems.length ? '（' + bfItems.length + '）<button class="link" id="bfclear">全部はずす</button>' : '') + '</h2>' +
+      BF_FOODS.map(([g, fs]) => '<h3>' + g + '</h3><div class="chips">' + fs.map(chip).join('') + '</div>').join('') +
+      (bfItems.some(f => !known.includes(f)) ? '<h3>追加した食材</h3><div class="chips">' + bfItems.filter(f => !known.includes(f)).map(chip).join('') + '</div>' : '') +
+      '<div class="add" style="margin-top:10px"><input id="bfnew" placeholder="ほかの食材（例：れんこん）" enterkeyhint="done"><button id="bfaddBtn">追加</button></div>' +
+      '<h2>希望（なくてもOK）</h2><div class="chips">' + BF_NOTES.map(n => '<button class="chip" data-bfnote="' + esc(n) + '">＋' + esc(n) + '</button>').join('') + '</div>' +
+      '<div class="add" style="margin-top:8px"><input id="bfnote" placeholder="例：手づかみできる物" value="' + esc(note) + '"></div>' +
+      '<button class="askbtn" id="bfask"' + (bfBusy ? ' disabled' : '') + '>' + (bfBusy ? '考えています…（10〜30秒）' : '🍳 作れる物を考えてもらう') + '</button>' +
+      '<div id="bfresult">' + (last ? bfResultHtml(last) : '') + '</div>' +
+      '<button class="rhead" id="bfhist">🕘 前の相談<span>' + (bfShowHist ? '▴' : '▾') + '</span></button>' +
+      (bfShowHist ? (bfHist ? (bfHist.length ? bfHist.map(h => '<details class="hist"><summary>' + esc(new Date(h.at).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })) +
+        '　' + esc(h.dishes.map(d => d.name).join('・') || '（提案なし）') + '</summary>' + bfResultHtml(h) + '</details>').join('') : '<p class="empty">まだありません。</p>') : '<p class="empty">読み込み中…</p>') : '') +
+      '<p class="note">AIの提案です。固さ・量は子どもの様子に合わせて調整し、初めての食材は少量から試してください。アレルギーや体調が心配なときは、かかりつけの医師に相談してください。</p>';
+  }
+
+  function bfResultHtml(r) {
+    return '<div class="bfmeta">' + esc(r.stage || '') + '・' + esc((r.ingredients || []).join('、')) + (r.note ? '・' + esc(r.note) : '') + '</div>' +
+      (r.cautions && r.cautions.length ? '<div class="bfwarn">⚠️ ' + r.cautions.map(esc).join('<br>⚠️ ') + '</div>' : '') +
+      (r.dishes || []).map(d => '<div class="dish"><div class="dname">' + esc(d.name) + '</div><div class="dmeta">' +
+        (d.time ? '⏱ ' + esc(d.time) : '') + (d.freeze ? '　❄️ 冷凍OK' : '') + '</div>' +
+        '<div class="duses">' + d.uses.map(u => '<span>' + esc(u) + '</span>').join('') + (d.extra.length ? '<small>＋' + esc(d.extra.join('、')) + '</small>' : '') + '</div>' +
+        '<ol>' + d.steps.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>' +
+        (d.texture ? '<div class="dtip">🥄 ' + esc(d.texture) + '</div>' : '') + (d.tip ? '<div class="dtip">💡 ' + esc(d.tip) + '</div>' : '') + '</div>').join('');
+  }
+
+  function askBabyfood() {
+    const stage = store.get('fb_bf_stage');
+    if (!stage) return status('子どもの時期を選んでください');
+    if (!bfItems.length) return status('食材を1つ以上選んでください');
+    const note = $('bfnote').value.trim();
+    bfBusy = true; renderBabyfood(); status('');
+    api('babyfood', { items: bfItems.join('、'), stage: stage, note: note }).then(d => {
+      d.note = note;
+      store.set('fb_bf_last', JSON.stringify(d)); bfHist = null;
+      bfBusy = false;
+      if (pageName() !== 'babyfood') return;
+      renderBabyfood();
+      const r = $('bfresult'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }).catch(e => { bfBusy = false; if (pageName() === 'babyfood') renderBabyfood(); status('エラー：' + e.message); });
   }
 
   // ===== 使い方 =====
@@ -524,14 +633,19 @@
         '<li>LINEで ' + ex('買う 牛乳') + ' と送っても追加できます（' + ex('買う 牛乳、卵') + ' でまとめて）。</li>' +
         '<li>プリントに買う必要がありそうな物があると、結果の下に「🛒」のボタンが出ます。タップするだけでリストに入ります。</li></ul>') +
       sec('🧹', '家事リスト',
-        '<ul><li><b>📄 プリント</b> のページの下の「🧹 家事リスト」で開きます（LINEで ' + ex('家事') + ' と送っても、今のリストとページのリンクが届きます）。</li>' +
+        '<ul><li>メニューの「家事」ボタンで開きます（LINEで ' + ex('家事') + ' と送っても、今のリストとページのリンクが届きます）。</li>' +
         '<li>終わった家事をタップして、<b>だれがやったか</b>（自分・相手・2人で）を選ぶとリストから消え、記録されます。間違えたら「終わった家事」の「取り消す」で戻せます。</li>' +
         '<li>やらずに消したいときは「×」（記録には残りません）。</li>' +
-        '<li>毎日・毎週・毎月・〇日ごとの家事は <b>🔁 ルーティン</b> に登録すると、朝4時の区切りで自動でリストに入ります。前の分がまだ残っているときは追加しません（いつも1つだけ）。</li>' +
+        '<li>毎日・毎週・毎月・〇日ごとの家事は、ページの下の <b>🔁 決まった家事</b> に登録すると、朝4時の区切りで自動でリストに入ります。前の分がまだ残っているときは追加しません（いつも1つだけ）。</li>' +
         '<li>1日に何回もする家事は回数を2以上にすると「（1回目）」「（2回目）」に分かれます。</li>' +
-        '<li>家事には1〜5点の点数（重さ）があり、<b>📊 集計</b> で、どちらがどれだけやっているかを週ごと・種類ごと・家事ごとに見られます。毎週日曜の夜にもLINEでまとめが届きます。</li>' +
+        '<li>家事には1〜5点の点数（重さ）があり、ページの下の <b>📊 集計</b> で、どちらがどれだけやっているかを週ごと・種類ごと・家事ごとに見られます。毎週日曜の夜にもLINEでまとめが届きます。</li>' +
         '<li>LINEで ' + ex('家事 網戸洗い') + ' と送ると追加、' + ex('済 風呂掃除') + ' で自分がやったとして記録（' + ex('済 風呂掃除 2人で') + ' で2人で）。</li>' +
         '<li>初めて開いたときに「あなたはどちらですか？」と聞かれます。その端末で使う人を選んでください。</li></ul>') +
+      sec('🍚', '離乳食',
+        '<ul><li>メニューの「離乳食」ボタンで開きます。</li>' +
+        '<li>子どもの時期と、家にある食材をタップして選び、「🍳 作れる物を考えてもらう」を押すと、AIが作れる物を3つ、作り方・固さの目安つきで提案します（10〜30秒）。</li>' +
+        '<li>「手づかみできる物」「冷凍しておける物」などの希望も書けます。選んだ食材と最後の提案は、次に開いたときも残っています。</li>' +
+        '<li>「🕘 前の相談」で、これまでの提案を見返せます。</li></ul>') +
       sec('🎹', 'ピアノの宿題',
         '<ol><li>画面下の <b>🎹 ピアノ</b> を押します（または ' + ex('ピアノ') + ' と送ります）。</li>' +
         '<li>10分以内に写真を送ると、そのまま保存されます（読み取りはしません。何枚でも可）。</li></ol>' +
