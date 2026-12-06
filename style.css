@@ -32,6 +32,13 @@ a { color: inherit; }
 .item.done { opacity: .5; }
 .item.done .box { background: var(--accent); }
 .item.done .name { text-decoration: line-through; }
+.item .memo { font-size: 13px; color: #b25f00; margin-top: 2px; }
+.item.done .memo { text-decoration: line-through; }
+.item .nbtn { font-size: 17px; padding: 0 6px; background: none; border: none; opacity: .35; }
+.item .nbtn.has { opacity: 1; }
+.noteedit { display: flex; gap: 8px; margin: -4px 0 10px; padding: 10px; background: #fff8e1; border-radius: 0 0 12px 12px; }
+.noteedit input { flex: 1; min-width: 0; font-size: 16px; padding: 9px; border: 1px solid #ccc; border-radius: 10px; }
+.noteedit button { font-size: 15px; padding: 9px 14px; border: none; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 700; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .fav { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; background: var(--card); border: 1px solid #ddd; border-radius: 12px; padding: 11px 10px; font-size: 15px; text-align: left; color: var(--text); }
 .fav .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

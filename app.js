@@ -130,7 +130,7 @@
 
   // ===== 買い物リスト =====
   let shop = cached('shop');
-  let seq = 0, editing = false, target = null, origIcon = '';
+  let seq = 0, editing = false, target = null, origIcon = '', noting = null;
   const norm = s => String(s).replace(/[\s　]/g, '');
 
   function shopPage() {
@@ -146,7 +146,7 @@
       '<div class="row"><button class="save" id="eSave">保存</button><button class="hide" id="eHide">このボタンを消す</button><button class="cancel" id="eCancel">やめる</button></div></div>' +
       '<div class="add"><input id="name" placeholder="ほかの物を入力" enterkeyhint="done"><select id="cat"></select><button id="addBtn">追加</button></div>' +
       '<div id="favs"></div></div>';
-    editing = false;
+    editing = false; noting = null;
     bindShop();
     if (shop) renderShop();
     status('更新中…');
@@ -171,8 +171,15 @@
     if (!$('list')) return;
     const catIcon = n => (shop.groups.find(g => g.name === n) || {}).icon || '';
     const todo = shop.items.filter(x => !x.done), done = shop.items.filter(x => x.done);
+    // メモを入力中なら、描き直しても入力中の文字を残す
+    const draft = $('noteIn') ? $('noteIn').value : null;
+    const typing = draft != null && document.activeElement === $('noteIn') ? [$('noteIn').selectionStart, $('noteIn').selectionEnd] : null;
     const row = x => '<div class="item' + (x.done ? ' done' : '') + '" data-id="' + esc(x.id) + '"><div class="box">' + (x.done ? '✓' : '') +
-      '</div><div class="name">' + (x.icon ? x.icon + ' ' : '') + esc(x.name) + '</div><button class="del" data-del="' + esc(x.id) + '">×</button></div>';
+      '</div><div class="name">' + (x.icon ? x.icon + ' ' : '') + esc(x.name) + (x.note ? '<div class="memo">' + esc(x.note) + '</div>' : '') + '</div>' +
+      (x.done ? '' : '<button class="nbtn' + (x.note ? ' has' : '') + '" data-note="' + esc(x.id) + '" aria-label="メモ">📝</button>') +
+      '<button class="del" data-del="' + esc(x.id) + '">×</button></div>' +
+      (noting === x.id && !x.done ? '<div class="noteedit"><input id="noteIn" placeholder="例：300g以上、〇〇のメーカー" maxlength="60" enterkeyhint="done" value="' +
+        esc(draft != null ? draft : (x.note || '')) + '"><button id="noteSave">保存</button></div>' : '');
     $('list').innerHTML = todo.length
       ? shop.categories.map(c => { const xs = todo.filter(x => x.cat === c); return xs.length ? '<h3>' + catIcon(c) + ' ' + esc(c) + '</h3>' + xs.map(row).join('') : ''; }).join('')
       : '<p class="empty">リストは空です。下のボタンから追加してください。</p>';
@@ -184,6 +191,15 @@
         '<button class="fav' + (onList.has(norm(f.name)) ? ' on' : '') + '" data-name="' + esc(f.name) + '" data-cat="' + esc(g.name) + '">' +
         '<span class="i">' + (f.icon || '') + '</span><span class="t">' + esc(f.name) + '</span></button>').join('') + '</div>').join('');
     if (!$('cat').options.length) $('cat').innerHTML = shop.categories.map(c => '<option>' + esc(c) + '</option>').join('');
+    // 開いたときはカーソルを末尾に。入力中に描き直したときは、カーソルの位置を戻す（キーボードを閉じない）
+    if ($('noteIn') && (draft == null || typing)) { const n = $('noteIn'); const c = typing || [n.value.length, n.value.length]; n.focus(); n.setSelectionRange(c[0], c[1]); }
+    if ($('noteIn')) $('noteIn').onkeydown = e => { if (e.key === 'Enter') saveNote(); };
+  }
+  function saveNote() {
+    const x = shop.items.find(y => y.id === noting); if (!x) { noting = null; return renderShop(); }
+    const v = $('noteIn').value.trim(); noting = null;
+    if (v === (x.note || '')) return renderShop();
+    x.note = v; renderShop(); send('shopNote', { id: x.id, note: v });
   }
 
   function bindShop() {
@@ -192,6 +208,15 @@
       if (!shop) return;
       const del = e.target.closest('[data-del]');
       if (del) { shop.items = shop.items.filter(x => x.id !== del.dataset.del); renderShop(); return send('shopRemove', { id: del.dataset.del }); }
+      const nb = e.target.closest('[data-note]');
+      if (nb) {
+        if (/^tmp/.test(nb.dataset.note)) return status('保存が終わってから、もう一度押してください');
+        noting = noting === nb.dataset.note ? null : nb.dataset.note;
+        const n = $('noteIn'); if (n) n.remove();  // 別の品物に移るときは入力中の文字を持ち越さない
+        return renderShop();
+      }
+      if (e.target.closest('#noteSave')) return saveNote();
+      if (e.target.closest('.noteedit')) return;
       const item = e.target.closest('.item');
       if (item) { const x = shop.items.find(y => y.id === item.dataset.id); if (x) { x.done = !x.done; renderShop(); } return send('shopToggle', { id: item.dataset.id }); }
       const fav = e.target.closest('.fav');
@@ -666,6 +691,7 @@
         '<li>種類ごとのボタンをタップするとリストに入ります。ボタンにない物は入力して「追加」（次からボタンになります）。</li>' +
         '<li>お店では、リストの品物をタップすると「買った」になります。</li>' +
         '<li>リストに間違えて入れた物は「×」で消せます。</li>' +
+        '<li>品物にメモ（量・銘柄など）を付けるときは、品物の右の <b>📝</b> を押して入力し「保存」します。空にして保存すると消えます。LINEなら ' + ex('買う 豚肉（300g以上）') + ' のように、かっこの中がメモになります。</li>' +
         '<li>ボタンの名前や種類を直したいとき・いらないボタンを消したいときは、「＋ 追加する」の横の <b>✏️ 編集</b> を押してから、そのボタンをタップします（消したボタンは、同じ名前を入力して追加すれば戻ります）。アイコンもここで変えられます（空にして保存すると、自動で付け直します）。</li>' +
         '<li>新しく入力した物には、合う絵文字があれば自動でアイコンが付きます。</li>' +
         '<li>LINEで ' + ex('買う 牛乳') + ' と送っても追加できます（' + ex('買う 牛乳、卵') + ' でまとめて）。</li>' +
