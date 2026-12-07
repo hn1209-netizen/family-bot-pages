@@ -169,3 +169,18 @@ a { color: inherit; }
 .fav.on .cp { background: #fff; }
 .panel .row select#pcat { flex: 1; }
 .months { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+
+/* 育休明け分担リスト */
+.navlink.sub { margin-top: 10px; }
+.pfilter { display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 12px; padding-bottom: 2px; }
+.pfilter button { flex: none; background: #fff; border: 1px solid #ddd; border-radius: 16px; padding: 6px 11px; font-size: 13px; color: var(--text); }
+.pfilter button.on { background: var(--c); border-color: var(--c); color: #fff; font-weight: 700; }
+.pitem { display: flex; align-items: center; background: var(--card); border-radius: 12px; padding: 11px 10px 11px 0; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.08); border-left: 5px solid var(--c); }
+.pitem .box { width: 24px; height: 24px; border: 2px solid #bbb; border-radius: 50%; margin: 0 10px 0 9px; flex: none; background: #fff; color: #fff; font-weight: 700; font-size: 14px; padding: 0; }
+.pitem .name { flex: 1; min-width: 0; font-size: 16px; }
+.pitem .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.pitem .owner { flex: none; min-width: 64px; margin-left: 8px; padding: 8px 10px; border-radius: 16px; border: 2px solid var(--c); background: #fff; color: var(--c); font-size: 14px; font-weight: 700; }
+.pitem.decided { opacity: .6; }
+.pitem.decided .box { background: var(--c); border-color: var(--c); }
+.pitem.decided .owner { background: var(--c); color: #fff; }
+.add select#pnewpts { max-width: 26%; }

@@ -67,6 +67,7 @@
     if (p === 'help') return helpPage();
     if (p === 'chores' || p === 'chores-routines') return choresPage(p);
     if (p === 'chores-stats') return choreStatsPage();
+    if (p === 'chores-plan') return planPage();
     if (p === 'babyfood') return babyfoodPage();
     return homePages(p);
   }
@@ -265,7 +266,7 @@
   function closePanel() { target = null; const p = $('panel'); if (p) p.classList.remove('show'); }
 
   // ===== 家事リスト =====
-  // 1ページ（p=chores）：リスト、終わった家事、追加、その下に「決まった家事」（ルーティン）。集計は p=chores-stats
+  // 1ページ（p=chores）：リスト、終わった家事、追加、その下に「決まった家事」（ルーティン）。集計は p=chores-stats、育休明け分担は p=chores-plan
   // 画面からは誰が開いているか分からないので、最初に「自分」を選んでもらい、この端末に覚えておく
   let chores = cached('chores');
   let cseq = 0, picking = null, editing2 = null, showRoutines = false, cEditing = false, presetEdit = null;
@@ -375,7 +376,8 @@
       (chores.presets || []).filter(g => g.items.length).map(g => '<h3>' + g.icon + ' ' + esc(g.name) + '</h3><div class="grid">' + g.items.map(f =>
         '<button class="fav' + (onList.has(norm(f.name)) ? ' on' : '') + '" data-cfav="' + esc(f.name) + '" data-pts="' + f.points + '" data-cat="' + esc(g.name) + '">' +
         '<span class="t">' + esc(f.name) + '</span><span class="cp">' + f.points + '点</span></button>').join('') + '</div>').join('') + '</div>' +
-      '<a class="navlink" href="' + link('chores-stats') + '">📊 だれがどれだけやったか（集計）<span>›</span></a>';
+      '<a class="navlink" href="' + link('chores-stats') + '">📊 だれがどれだけやったか（集計）<span>›</span></a>' +
+      '<a class="navlink sub" href="' + link('chores-plan') + '">👶 育休明け分担リスト<span>›</span></a>';
   }
 
   function routinesHtml() {
@@ -562,6 +564,151 @@
       (s.chores.length ? '<h2>家事ごと（直近30日）</h2><div class="scard">' + s.chores.map(c => '<div class="srow"><span class="lab">' + esc(c.name) + '</span>' +
         '<div class="track">' + bar(c.pts, maxCh) + '</div><span class="tot">' + Math.round(sum(c.pts)) + '</span></div>').join('') + '</div>' : '') +
       '<p class="note">棒の中の数字は点数です。点数は家事の重さの目安なので、合わないと思ったら家事リストの「🔁 決まった家事」で直してください。</p>';
+  }
+
+  // ----- 育休明け分担リスト（p=chores-plan） -----
+  // Googleのtodoリストのような1列のリスト。右の担当ボタンをタップするたびに 未定→夫婦それぞれ→2人で交代 と変わる。
+  // 丸をタップ＝分担が決まった（下の「決まった分担」に移る）。家事名をタップ＝名前・点数・頻度の編集
+  let plan = cached('plan');
+  let pseq = 0, pFilter = 'all', pEdit = null, pShowDone = false;
+  const BOTH_C = '#06c755', UNSET_C = '#9a9a9a';
+
+  function planOwners() {
+    return [{ id: '', name: '未定', c: UNSET_C }]
+      .concat(plan.members.map((m, i) => ({ id: m.id, name: m.name, c: COLORS[i % 4] })))
+      .concat([{ id: 'both', name: '交代', c: BOTH_C }]);
+  }
+  const ownerOf = id => planOwners().find(o => o.id === id) || planOwners()[0];
+
+  function planPage() {
+    pEdit = null;
+    app.innerHTML = '<a class="back" href="' + link('chores') + '">‹ 家事リスト</a><h1>👶 育休明け分担リスト</h1><div id="cbody"><p class="empty">読み込み中…</p></div>';
+    bindPlan();
+    if (plan) renderPlan();
+    status('更新中…');
+    api('plan').then(d => applyPlan(d, 0)).catch(e => status('更新できませんでした：' + e.message));
+  }
+  function applyPlan(d, my) {
+    if (my !== pseq) return;
+    plan = d; remember('plan', d);
+    if (pageName() === 'chores-plan') renderPlan();
+    status(d.imported != null ? (d.imported ? d.imported + '件取り込みました' : '取り込む家事はありませんでした') : '');
+  }
+  function psend(name, params) {
+    const my = ++pseq;
+    status('保存中…');
+    api(name, params).then(d => applyPlan(d, my)).catch(e => status('エラー：' + e.message));
+  }
+
+  function renderPlan() {
+    const body = $('cbody'); if (!body || !plan) return;
+    const keep = ['pnew', 'pnewpts'].map(id => [id, $(id) && $(id).value]);
+    const focused = document.activeElement && document.activeElement.id;
+    const owners = planOwners();
+    const items = plan.items;
+    // 担当ごとの点数（交代は半分ずつ）
+    const sums = {}; plan.members.forEach(m => { sums[m.id] = 0; });
+    items.forEach(x => {
+      if (x.owner === 'both') plan.members.forEach(m => { sums[m.id] += x.points / plan.members.length; });
+      else if (sums[x.owner] != null) sums[x.owner] += x.points;
+    });
+    const total = Object.keys(sums).reduce((a, k) => a + sums[k], 0);
+    const unset = items.filter(x => !x.owner).length;
+    const bar = '<div class="scard"><div class="bar">' + (total ? plan.members.map((m, i) => sums[m.id] ?
+      '<span style="width:' + (sums[m.id] / total * 100) + '%;background:' + COLORS[i % 4] + '">' + Math.round(sums[m.id] / total * 100) + '%</span>' : '').join('') : '') + '</div>' +
+      '<div class="nums">' + plan.members.map((m, i) => '<div><i style="background:' + COLORS[i % 4] + '"></i>' + esc(m.name) + '<b>' + pts(sums[m.id]) + '</b></div>').join('') +
+      '<div><i style="background:' + UNSET_C + '"></i>未定<b>' + unset + '件</b></div></div></div>';
+    const filters = '<div class="pfilter">' + [{ id: 'all', name: 'すべて', c: '#222' }].concat(owners).map(o =>
+      '<button class="' + (pFilter === o.id ? 'on' : '') + '" data-pf="' + esc(o.id) + '" style="--c:' + o.c + '">' + esc(o.name) +
+      (o.id === 'all' ? '' : ' ' + items.filter(x => x.owner === o.id).length) + '</button>').join('') + '</div>';
+    const shown = items.filter(x => pFilter === 'all' || x.owner === pFilter);
+    const hint = x => {
+      if (!x.recent) return '';
+      const all = plan.members.reduce((a, m) => a + (x.recent[m.id] || 0), 0);
+      if (!all) return '';
+      return '最近：' + plan.members.filter(m => x.recent[m.id]).map(m => esc(m.name) + ' ' + Math.round(x.recent[m.id] / all * 100) + '%').join('・');
+    };
+    const row = x => {
+      const o = ownerOf(x.owner);
+      if (pEdit && pEdit.id === x.id) return editPanel(x);
+      return '<div class="pitem' + (x.decided ? ' decided' : '') + '" style="--c:' + o.c + '">' +
+        '<button class="box" data-ptoggle="' + esc(x.id) + '" aria-label="' + (x.decided ? '決定を外す' : '決まった') + '">' + (x.decided ? '✓' : '') + '</button>' +
+        '<div class="name" data-pedit="' + esc(x.id) + '">' + esc(x.name) +
+        '<div class="sub">' + [x.freq ? esc(x.freq) : '', x.points + '点', hint(x)].filter(Boolean).join('・') + '</div></div>' +
+        '<button class="owner" data-powner="' + esc(x.id) + '">' + esc(o.name) + '</button></div>';
+    };
+    const open = shown.filter(x => !x.decided), done = shown.filter(x => x.decided);
+    body.innerHTML = bar + filters +
+      (items.length ? '' : '<p class="empty">まだ家事がありません。下の「今の家事から取り込む」で、決まった家事と最近やった家事をまとめて入れられます。</p>') +
+      open.map(row).join('') +
+      (items.length && !open.length ? '<p class="empty">' + (done.length ? 'ぜんぶ決まりました 🎉' : 'この担当の家事はありません') + '</p>' : '') +
+      (done.length ? '<button class="rhead" data-pdone="1">✓ 決まった分担<span>' + done.length + '件 ' + (pShowDone ? '▴' : '▾') + '</span></button>' + (pShowDone ? done.map(row).join('') : '') : '') +
+      '<div class="add"><input id="pnew" placeholder="家事を追加（例：保育園の連絡帳）" enterkeyhint="done"><select id="pnewpts">' + ptsOpts(2) + '</select><button id="paddBtn">追加</button></div>' +
+      '<button class="newbtn" data-pimport="1">↓ 今の家事から取り込む</button>' +
+      '<p class="note">右のボタンをタップするたびに担当が「未定 → ' + plan.members.map(m => esc(m.name)).join(' → ') + ' → 交代」と変わります。丸をタップすると「決まった分担」に移ります。' +
+      '取り込みでは、決まった家事（ルーティン）と直近30日に記録した家事を入れ、7割以上やっている人がいればその人を担当にしておきます。上の棒は担当の点数の合計です（交代は半分ずつ）。' +
+      '育休明けに増える家事（保育園の準備・お迎え・発熱時の対応など）も足しておくのがおすすめです。</p>';
+    keep.forEach(([id, v]) => { if (v != null && $(id)) $(id).value = v; });
+    if (focused === 'pnew' && $('pnew')) $('pnew').focus();
+  }
+
+  function editPanel(x) {
+    return '<div class="panel show"><b>「' + esc(x.name) + '」を編集</b>' +
+      '<div class="row"><input id="pename" value="' + esc(x.name) + '"><select id="pepts">' + ptsOpts(x.points) + '</select></div>' +
+      '<div class="row"><input id="pefreq" value="' + esc(x.freq) + '" placeholder="頻度（例：平日・毎日）"><select id="pecat">' +
+      plan.categories.map(c => '<option' + (c === x.cat ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
+      '<div class="row"><button class="save" data-pesave="1">保存</button><button class="hide" data-pedel="1">消す</button><button class="cancel" data-pecancel="1">やめる</button></div></div>';
+  }
+
+  function bindPlan() {
+    app.onclick = e => {
+      if (!plan) return;
+      const t = sel => e.target.closest(sel);
+      let b;
+      if ((b = t('[data-pf]'))) { pFilter = b.dataset.pf; return renderPlan(); }
+      if (t('[data-pdone]')) { pShowDone = !pShowDone; return renderPlan(); }
+      if ((b = t('[data-powner]'))) {
+        const x = plan.items.find(y => y.id === b.dataset.powner); if (!x) return;
+        const os = planOwners();
+        x.owner = os[(os.findIndex(o => o.id === x.owner) + 1) % os.length].id;
+        renderPlan();
+        return psend('planAssign', { id: x.id, who: x.owner });
+      }
+      if ((b = t('[data-ptoggle]'))) {
+        const x = plan.items.find(y => y.id === b.dataset.ptoggle); if (!x) return;
+        x.decided = !x.decided; renderPlan();
+        return psend('planToggle', { id: x.id });
+      }
+      if ((b = t('[data-pedit]'))) { pEdit = plan.items.find(y => y.id === b.dataset.pedit) || null; return renderPlan(); }
+      if (t('[data-pecancel]')) { pEdit = null; return renderPlan(); }
+      if (t('[data-pesave]')) {
+        const name = $('pename').value.trim(); if (!name) return status('家事の名前を入れてください');
+        const params = { id: pEdit.id, name: name, points: $('pepts').value, cat: $('pecat').value, freq: $('pefreq').value.trim() };
+        Object.assign(pEdit, { name: name, points: +params.points, cat: params.cat, freq: params.freq });
+        pEdit = null; renderPlan();
+        return psend('planEdit', params);
+      }
+      if (t('[data-pedel]')) {
+        if (!confirm('「' + pEdit.name + '」を分担リストから消しますか？')) return;
+        const id = pEdit.id; plan.items = plan.items.filter(y => y.id !== id); pEdit = null; renderPlan();
+        return psend('planRemove', { id: id });
+      }
+      if (t('#paddBtn')) return addPlan();
+      if (t('[data-pimport]')) return psend('planImport');
+    };
+    app.onchange = null;
+    app.onkeydown = e => { if (e.target.id === 'pnew' && e.key === 'Enter') addPlan(); };
+  }
+
+  function addPlan() {
+    const v = $('pnew').value.trim();
+    if (!v) return status('家事の名前を入れてください');
+    if (plan.items.some(x => norm(x.name) === norm(v))) return status('「' + v + '」はもうリストにあります');
+    const p = +$('pnewpts').value;
+    $('pnew').value = '';
+    plan.items.push({ id: 'tmp' + Date.now(), name: v, owner: '', points: p, cat: '', freq: '', decided: false, recent: null });
+    renderPlan();
+    psend('planAdd', { name: v, points: p });
   }
 
   // ===== 離乳食 =====
